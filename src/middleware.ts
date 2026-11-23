@@ -7,6 +7,7 @@ import { canAccessRoute, isRetiredPortalPath, NO_MODULE_ACCESS_PATH } from "@/li
 const PUBLIC_PATHS = [
   "/login",
   "/register",
+  "/privacy",
   "/supplier/login",
   "/supplier/register",
   "/supplier/forgot-password",
@@ -47,6 +48,7 @@ export async function middleware(request: NextRequest) {
     const open =
       pathname === "/login" ||
       pathname === "/register" ||
+      pathname === "/privacy" ||
       pathname === "/supplier/login" ||
       pathname === "/supplier/register" ||
       pathname === "/supplier/forgot-password" ||
