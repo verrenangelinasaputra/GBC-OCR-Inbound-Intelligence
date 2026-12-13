@@ -1,11 +1,21 @@
 import { isSheetOnlyMode } from "@/lib/config/app-mode";
 import { isGoogleExportConfigured } from "@/lib/providers/google-workspace";
+import { inspectDriveOAuthEnv, probeDriveOAuthRefresh } from "@/lib/providers/google-workspace/drive-oauth";
 import { prisma } from "@/lib/db";
 
 export async function GET() {
   if (isSheetOnlyMode()) {
     const google = isGoogleExportConfigured();
     const gemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+    const oauthSnap = inspectDriveOAuthEnv();
+    const oauthProbe = oauthSnap.configured ? await probeDriveOAuthRefresh() : { ok: false, error: "oauth_env_missing" };
+    const oauthHint = !oauthSnap.configured
+      ? "GOOGLE_DRIVE_OAUTH_* kosong"
+      : oauthSnap.tokenLooksQuoted || oauthSnap.secretLooksQuoted
+        ? "Nilai OAuth di env masih ada tanda kutip — hapus \" di Vercel lalu redeploy"
+        : oauthProbe.ok
+          ? `OK (secret …${oauthSnap.secretSuffix}, token ${oauthSnap.tokenLength} karakter)`
+          : `Refresh gagal (${oauthProbe.error}). Secret suffix …${oauthSnap.secretSuffix} — harus sama dengan .env lokal (…65D). Token length ${oauthSnap.tokenLength}.`;
     const ok = google && gemini;
     return Response.json(
       {
@@ -16,6 +26,14 @@ export async function GET() {
           sheetOnly: { ok: true, detail: "Aktif — PostgreSQL tidak dipakai" },
           googleExport: { ok: google, detail: google ? "OK" : "Google export belum lengkap" },
           gemini: { ok: gemini, detail: gemini ? "OK" : "GEMINI_API_KEY kosong" },
+          driveOAuth: {
+            ok: oauthProbe.ok,
+            detail: oauthHint,
+            tokenLooksQuoted: oauthSnap.tokenLooksQuoted,
+            secretLooksQuoted: oauthSnap.secretLooksQuoted,
+            secretSuffix: oauthSnap.secretSuffix,
+            tokenLength: oauthSnap.tokenLength,
+          },
         },
       },
       { status: ok ? 200 : 503 }

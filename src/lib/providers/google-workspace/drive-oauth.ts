@@ -1,6 +1,6 @@
 import { google } from "googleapis";
 
-/** Harus sama dengan `scripts/setup-drive-oauth.ts` saat token dibuat (refresh bisa gagal tanpa ini). */
+/** Redirect setup lokal — hanya untuk `npm run drive:oauth-setup`, bukan refresh token di Vercel. */
 export const GOOGLE_DRIVE_OAUTH_REDIRECT_URI = "http://127.0.0.1:43210/oauth2callback";
 
 export type DriveOAuthEnv = {
@@ -9,10 +9,22 @@ export type DriveOAuthEnv = {
   refreshToken: string;
 };
 
+/** Vercel/UI sering menyimpan nilai dengan kutip dari file `.env` — Google menolaknya (invalid_grant). */
+export function sanitizeOAuthEnvValue(raw: string | undefined | null): string {
+  let v = String(raw ?? "").trim();
+  if (
+    (v.startsWith('"') && v.endsWith('"') && v.length >= 2) ||
+    (v.startsWith("'") && v.endsWith("'") && v.length >= 2)
+  ) {
+    v = v.slice(1, -1).trim();
+  }
+  return v.replace(/\s+/g, "");
+}
+
 export function getDriveOAuthEnvOptional(): DriveOAuthEnv | null {
-  const clientId = process.env.GOOGLE_DRIVE_OAUTH_CLIENT_ID?.trim();
-  const clientSecret = process.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET?.trim();
-  const refreshToken = process.env.GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN?.trim();
+  const clientId = sanitizeOAuthEnvValue(process.env.GOOGLE_DRIVE_OAUTH_CLIENT_ID);
+  const clientSecret = sanitizeOAuthEnvValue(process.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET);
+  const refreshToken = sanitizeOAuthEnvValue(process.env.GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN);
   if (!clientId || !clientSecret || !refreshToken) return null;
   return { clientId, clientSecret, refreshToken };
 }
@@ -21,15 +33,51 @@ export function isDriveOAuthConfigured(): boolean {
   return getDriveOAuthEnvOptional() != null;
 }
 
+function envLooksQuoted(raw: string | undefined): boolean {
+  const t = String(raw ?? "").trim();
+  return (t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"));
+}
+
+/** Snapshot aman (tanpa secret penuh) untuk `/api/health`. */
+export function inspectDriveOAuthEnv(): {
+  configured: boolean;
+  tokenLooksQuoted: boolean;
+  secretLooksQuoted: boolean;
+  tokenLength: number;
+  secretSuffix: string;
+  clientIdSuffix: string;
+} {
+  const env = getDriveOAuthEnvOptional();
+  return {
+    configured: env != null,
+    tokenLooksQuoted: envLooksQuoted(process.env.GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN),
+    secretLooksQuoted: envLooksQuoted(process.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET),
+    tokenLength: env?.refreshToken.length ?? 0,
+    secretSuffix: env ? env.clientSecret.slice(-4) : "",
+    clientIdSuffix: env ? env.clientId.slice(-16) : "",
+  };
+}
+
+export async function probeDriveOAuthRefresh(): Promise<{ ok: boolean; error?: string }> {
+  const oauth = createDriveOAuthClient();
+  if (!oauth) return { ok: false, error: "oauth_env_missing" };
+  try {
+    const token = await oauth.getAccessToken();
+    if (!token.token) return { ok: false, error: "no_access_token" };
+    return { ok: true };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/invalid_grant/i.test(msg)) return { ok: false, error: "invalid_grant" };
+    return { ok: false, error: msg.slice(0, 180) };
+  }
+}
+
 /** Upload pakai kuota My Drive pemilik refresh token (mis. nomarcengkareng@gmail.com). */
 export function createDriveOAuthClient() {
   const env = getDriveOAuthEnvOptional();
   if (!env) return null;
-  const oauth2 = new google.auth.OAuth2(
-    env.clientId,
-    env.clientSecret,
-    GOOGLE_DRIVE_OAUTH_REDIRECT_URI
-  );
+  // Jangan set redirect_uri di runtime — refresh token di Vercel tidak memakai loopback.
+  const oauth2 = new google.auth.OAuth2(env.clientId, env.clientSecret);
   oauth2.setCredentials({ refresh_token: env.refreshToken });
   return oauth2;
 }

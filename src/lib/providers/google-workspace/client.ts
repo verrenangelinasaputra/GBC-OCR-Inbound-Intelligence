@@ -2,6 +2,23 @@ import { Readable } from "node:stream";
 import { google } from "googleapis";
 import type { GoogleExportConfig } from "./config";
 import { createDriveOAuthClient, isDriveOAuthConfigured } from "./drive-oauth";
+
+function isInvalidGrantError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /invalid_grant/i.test(msg);
+}
+
+async function oauthClientIfRefreshWorks() {
+  const oauth = createDriveOAuthClient();
+  if (!oauth) return null;
+  try {
+    const token = await oauth.getAccessToken();
+    if (!token.token) return null;
+    return oauth;
+  } catch {
+    return null;
+  }
+}
 import {
   nextOcrDataRowNumber,
   OCR_SHEET_HEADERS,
@@ -133,13 +150,15 @@ export async function uploadFileToDrive(params: {
   };
 
   if (preferOAuthDriveUpload()) {
-    const oauth = createDriveOAuthClient();
-    if (!oauth) {
-      throw new Error(
-        "GOOGLE_DRIVE_UPLOAD_AUTH=oauth tapi GOOGLE_DRIVE_OAUTH_* belum lengkap — jalankan npm run drive:oauth-setup"
-      );
+    const oauth = await oauthClientIfRefreshWorks();
+    if (oauth) {
+      try {
+        return await driveUploadWithAuth(oauth, payload);
+      } catch (err) {
+        if (!isInvalidGrantError(err)) throw err;
+      }
     }
-    return driveUploadWithAuth(oauth, payload);
+    return driveUploadWithAuth(createGoogleAuthClient(params.config), payload);
   }
 
   const jwt = createGoogleAuthClient(params.config);
@@ -147,7 +166,7 @@ export async function uploadFileToDrive(params: {
     return await driveUploadWithAuth(jwt, payload);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    const oauth = createDriveOAuthClient();
+    const oauth = await oauthClientIfRefreshWorks();
     if (oauth && (msg.includes("storage quota") || msg.includes("Service Accounts"))) {
       return driveUploadWithAuth(oauth, payload);
     }
@@ -337,7 +356,7 @@ export function parseDriveFileId(fileUrl: string): string | null {
 
 async function createDriveAuthForWrite(config: GoogleExportConfig) {
   if (preferOAuthDriveUpload()) {
-    const oauth = createDriveOAuthClient();
+    const oauth = await oauthClientIfRefreshWorks();
     if (oauth) return oauth;
   }
   const jwt = createGoogleAuthClient(config);
@@ -345,7 +364,7 @@ async function createDriveAuthForWrite(config: GoogleExportConfig) {
     await jwt.authorize();
     return jwt;
   } catch {
-    const oauth = createDriveOAuthClient();
+    const oauth = await oauthClientIfRefreshWorks();
     if (oauth) return oauth;
     return jwt;
   }
@@ -515,7 +534,7 @@ export async function uploadSuratJalanToGudangDrive(params: {
 
 async function createDriveAuthForRead(config: GoogleExportConfig) {
   if (preferOAuthDriveUpload()) {
-    const oauth = createDriveOAuthClient();
+    const oauth = await oauthClientIfRefreshWorks();
     if (oauth) return oauth;
   }
   const jwt = createGoogleAuthClient(config);
@@ -523,7 +542,7 @@ async function createDriveAuthForRead(config: GoogleExportConfig) {
     await jwt.authorize();
     return jwt;
   } catch {
-    const oauth = createDriveOAuthClient();
+    const oauth = await oauthClientIfRefreshWorks();
     if (oauth) return oauth;
     return jwt;
   }
