@@ -2,7 +2,13 @@ import { jsonError, requireApiPermissionOcrReview } from "@/lib/api/auth-context
 import { isSheetOnlyMode } from "@/lib/config/app-mode";
 import { hasDatabase } from "@/lib/db";
 import { contentDispositionAttachment } from "@/lib/http/content-disposition";
+import { driveOAuthRefreshHint } from "@/lib/providers/google-workspace/drive-oauth";
 import { getOcrSheetDocumentImage } from "@/lib/services/ocr-sheet-image";
+
+function mapDriveImageError(e: unknown): Error {
+  const raw = e instanceof Error ? e.message : String(e);
+  return new Error(driveOAuthRefreshHint(raw) ?? raw);
+}
 
 function sheetReviewEnabled(): boolean {
   return isSheetOnlyMode() || !hasDatabase();
@@ -31,6 +37,6 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
     }
     return new Response(new Uint8Array(buffer), { headers });
   } catch (e) {
-    return jsonError(e, 404);
+    return jsonError(mapDriveImageError(e), 404);
   }
 }

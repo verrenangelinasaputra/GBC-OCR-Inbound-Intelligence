@@ -1,5 +1,5 @@
 import { loadEnvFile } from "./load-env";
-import { google } from "googleapis";
+import { createDriveSetupOAuth2 } from "./drive-oauth-loopback";
 
 loadEnvFile();
 
@@ -10,11 +10,13 @@ if (!code) {
 }
 
 async function main() {
-  const oauth2 = new google.auth.OAuth2(
-    process.env.GOOGLE_DRIVE_OAUTH_CLIENT_ID,
-    process.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET,
-    "urn:ietf:wg:oauth:2.0:oob"
-  );
+  const clientId = process.env.GOOGLE_DRIVE_OAUTH_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    console.error("GOOGLE_DRIVE_OAUTH_CLIENT_ID / SECRET belum di .env");
+    process.exit(1);
+  }
+  const oauth2 = createDriveSetupOAuth2(clientId, clientSecret);
   const { tokens } = await oauth2.getToken(code);
   if (!tokens.refresh_token) {
     console.error("Tidak ada refresh_token. Hapus akses app di akun Google → ulangi OAuth.");

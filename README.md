@@ -132,12 +132,24 @@ Service account **tidak bisa** mengisi folder **My Drive** biasa. Spreadsheet te
 #### Opsi A — Gmail (mis. nomarcengkareng@gmail.com) — disarankan
 
 1. Google Cloud → **OAuth consent screen** → test user = email pemilik folder Drive.
-2. **Credentials** → OAuth client **Desktop** → `GOOGLE_DRIVE_OAUTH_CLIENT_ID` + `SECRET`.
-3. `npm run drive:oauth-setup` → dapat `GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN`.
+2. **Credentials** → OAuth client **Desktop app** (bukan Web) → `GOOGLE_DRIVE_OAUTH_CLIENT_ID` + `SECRET`.
+3. `npm run drive:oauth-setup` → browser login → callback ke `http://127.0.0.1:43210/oauth2callback` → dapat `GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN`.  
+   Jika Google menampilkan **Error 400: invalid_request** / “permintaan tidak valid”, biasanya client tipenya **Web** (salah) atau alur OOB lama — pakai script terbaru (loopback) dan client **Desktop**.
 4. Vercel: tambahkan 3 var OAuth + `GOOGLE_DRIVE_UPLOAD_AUTH=oauth` → redeploy.
 5. `npm run drive:upload-test` untuk cek lokal.
 
 Tanpa langkah 4, setelah OAuth terisi deploy terbaru bisa **otomatis fallback** ke OAuth saat service account kena quota.
+
+**Kenapa `invalid_grant` bisa muncul lagi?** Refresh token Gmail bukan password permanen — Google bisa menolaknya kapan saja jika: akses app dicabut di akun Google, Client ID/Secret di Vercel tidak sama dengan saat token dibuat, token terpotong/spasi di env, login OAuth bukan pemilik folder Drive, atau consent masih **Testing** tanpa test user yang benar.
+
+**Cegah berulang (pilih salah satu strategi):**
+
+| Strategi | Stabilitas | Catatan |
+|----------|------------|---------|
+| **A. Tetap Gmail OAuth** | Sedang | Satu OAuth client **Desktop** saja; jangan buat client baru tanpa `drive:oauth-setup` ulang. Jangan hapus app di Google → Keamanan → Akses pihak ketiga. Setelah ubah env OAuth di Vercel, selalu `npm run drive:upload-test` lalu redeploy. Pertimbangkan **Publish** consent (butuh privacy policy) agar tidak tergantung test user. |
+| **B. Shared Drive (Workspace)** | **Tinggi** | Pindahkan folder SJ ke **Shared Drive**; service account = Content manager. Tidak pakai refresh token → praktis tidak ada `invalid_grant` untuk Drive. Set `GOOGLE_DRIVE_UPLOAD_AUTH=service_account` (folder harus di Shared Drive). |
+
+Checklist setelah setup ulang token: `GOOGLE_DRIVE_OAUTH_CLIENT_ID` + `SECRET` + `REFRESH_TOKEN` dari **satu** client Desktop yang sama → redeploy → `npm run drive:upload-test` → upload SJ percobaan → buka foto di OCR Review.
 
 #### Opsi B — Google Workspace
 

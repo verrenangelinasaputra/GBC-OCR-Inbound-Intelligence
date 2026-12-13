@@ -2,14 +2,16 @@
  * Satu kali: dapatkan refresh token untuk upload Drive sebagai akun Gmail (bukan service account).
  *
  * Prasyarat di Google Cloud (project yang sama dengan service account):
- * 1. OAuth consent screen → External → tambahkan test user (email pemilik Drive)
- * 2. Credentials → Create OAuth client ID → Desktop app
+ * 1. OAuth consent screen → External / In production
+ * 2. Credentials → Create OAuth client ID → **Desktop app** (bukan Web)
  * 3. Set di .env: GOOGLE_DRIVE_OAUTH_CLIENT_ID, GOOGLE_DRIVE_OAUTH_CLIENT_SECRET
  */
-import * as readline from "node:readline/promises";
-import { stdin as input, stdout as output } from "node:process";
-import { google } from "googleapis";
 import { loadEnvFile } from "./load-env";
+import {
+  createDriveSetupOAuth2,
+  DRIVE_OAUTH_REDIRECT_URI,
+  waitForOAuthLoopbackCode,
+} from "./drive-oauth-loopback";
 
 loadEnvFile();
 
@@ -25,38 +27,43 @@ async function main() {
     process.exit(1);
   }
 
-  const oauth2 = new google.auth.OAuth2(clientId, clientSecret, "urn:ietf:wg:oauth:2.0:oob");
+  const oauth2 = createDriveSetupOAuth2(clientId, clientSecret);
   const url = oauth2.generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
     scope: SCOPES,
   });
 
-  console.log("\n=== LANGKAH 1 (browser) — jangan tempel ini ke terminal ===\n");
-  console.log("Copy baris URL di bawah, buka di Chrome, login Gmail pemilik folder Drive:\n");
-  console.log(url);
+  console.log("\n=== OAuth Drive (loopback — bukan kode OOB lama) ===\n");
+  console.log("Redirect URI yang dipakai script:");
+  console.log(`  ${DRIVE_OAUTH_REDIRECT_URI}`);
   console.log(
-    "\n=== LANGKAH 2 (browser) ===\n" +
-      "Setelah 'Allow', Google menampilkan halaman dengan KODE PENDEK (bukan URL lagi).\n" +
-      "Contoh kode: 4/0AeanS... atau 4/0Ad...  (beberapa puluh karakter, satu baris).\n" +
-      "\n=== LANGKAH 3 (terminal) ===\n" +
-      "Tempel HANYA kode pendek itu (bukan link https://accounts.google.com/...).\n"
+    "\nClient harus tipe **Desktop app**. Kalau pakai Web client, tambahkan redirect URI di atas di Google Cloud.\n"
   );
+  console.log("Setelah perintah ini, browser akan terbuka otomatis (atau buka URL ini):\n");
+  console.log(url);
+  console.log("\nMenunggu callback di localhost…\n");
 
-  const rl = readline.createInterface({ input, output });
-  const code = (await rl.question("Tempel KODE dari Google (bukan URL): ")).trim();
-  rl.close();
+  const { exec } = await import("node:child_process");
+  const open =
+    process.platform === "win32"
+      ? `start "" "${url}"`
+      : process.platform === "darwin"
+        ? `open "${url}"`
+        : `xdg-open "${url}"`;
+  exec(open, () => undefined);
 
-  if (/^https?:\/\//i.test(code) || code.includes("accounts.google.com")) {
-    console.error(
-      "\nItu URL, bukan kode. Ulangi: buka URL di browser → Allow → salin kode pendek di halaman Google.\n"
-    );
+  const result = await waitForOAuthLoopbackCode();
+  if ("error" in result) {
+    console.error(`Google menolak: ${result.error}${result.description ? ` — ${result.description}` : ""}`);
     process.exit(1);
   }
 
-  const { tokens } = await oauth2.getToken(code);
+  const { tokens } = await oauth2.getToken(result.code);
   if (!tokens.refresh_token) {
-    console.error("Tidak ada refresh_token — ulangi dengan prompt=consent & hapus akses app di akun Google lalu coba lagi.");
+    console.error(
+      "Tidak ada refresh_token — hapus akses GBC Inbound Intelligence di akun Google → Keamanan → Akses pihak ketiga, lalu jalankan script ini lagi."
+    );
     process.exit(1);
   }
 
@@ -67,6 +74,9 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e);
+  console.error(e instanceof Error ? e.message : e);
+  if (String(e).includes("EADDRINUSE")) {
+    console.error(`Port ${43210} sedang dipakai — tutup proses lain atau ulangi.`);
+  }
   process.exit(1);
 });

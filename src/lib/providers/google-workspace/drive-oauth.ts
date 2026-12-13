@@ -1,5 +1,8 @@
 import { google } from "googleapis";
 
+/** Harus sama dengan `scripts/setup-drive-oauth.ts` saat token dibuat (refresh bisa gagal tanpa ini). */
+export const GOOGLE_DRIVE_OAUTH_REDIRECT_URI = "http://127.0.0.1:43210/oauth2callback";
+
 export type DriveOAuthEnv = {
   clientId: string;
   clientSecret: string;
@@ -22,7 +25,11 @@ export function isDriveOAuthConfigured(): boolean {
 export function createDriveOAuthClient() {
   const env = getDriveOAuthEnvOptional();
   if (!env) return null;
-  const oauth2 = new google.auth.OAuth2(env.clientId, env.clientSecret);
+  const oauth2 = new google.auth.OAuth2(
+    env.clientId,
+    env.clientSecret,
+    GOOGLE_DRIVE_OAUTH_REDIRECT_URI
+  );
   oauth2.setCredentials({ refresh_token: env.refreshToken });
   return oauth2;
 }
