@@ -7,6 +7,7 @@ import {
   uploadSuratJalanToGudangDrive,
 } from "@/lib/providers/google-workspace";
 import { mapDriveWriteError } from "@/lib/providers/google-workspace/drive-oauth";
+import { mapSheetApiError } from "@/lib/google-sheets/sheet-values";
 import {
   getOcrSheetDocumentDetail,
   saveOcrSheetDocumentEdits,
@@ -105,7 +106,8 @@ export async function POST(request: Request, context: { params: Promise<{ key: s
       supplierMirrorWarning,
     });
   } catch (e) {
-    const raw = e instanceof Error ? e.message : String(e);
+    const mappedSheet = mapSheetApiError(e);
+    const raw = mappedSheet.message;
     return jsonError(new Error(mapDriveWriteError(raw)));
   }
 }

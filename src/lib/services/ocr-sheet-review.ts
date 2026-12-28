@@ -5,7 +5,10 @@ import {
 } from "@/lib/ocr-review/workflow-status";
 import { ocrWorkflowTimestamp } from "@/lib/ocr-review/workflow-timestamp";
 import type { OcrSheetRowFields } from "@/lib/providers/google-workspace/ocr-sheet-columns";
-import { readOcrSheetMatrixForDocKey } from "@/lib/services/ocr-sheet-matrix";
+import {
+  invalidateOcrSheetReadCache,
+  readOcrSheetMatrixForDocKey,
+} from "@/lib/services/ocr-sheet-matrix";
 import {
   mapOcrSheetRow,
   OCR_SHEET_RANGE_COL,
@@ -66,6 +69,7 @@ export async function setOcrDocumentReviewStatus(params: {
     spreadsheetId: config.sheetId,
     requestBody: { valueInputOption: "RAW", data: updates },
   });
+  invalidateOcrSheetReadCache(config.sheetId);
 }
 
 /** Buka detail = ditinjau (hanya dari BELUM → SUDAH). */

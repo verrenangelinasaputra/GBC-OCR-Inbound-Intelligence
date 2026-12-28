@@ -49,6 +49,7 @@ import {
 } from "./ocr-sheet-columns";
 import { isTabSetupCached, markTabSetupCached, tabSetupCacheKey } from "@/lib/google-sheets/tab-setup-cache";
 import { SHEET_QUOTA_USER_MESSAGE, sheetQuotaError } from "@/lib/google-sheets/sheet-values";
+import { invalidateOcrSheetReadCache } from "@/lib/google-sheets/ocr-sheet-read-cache";
 import { applyOcrSheetFormatting } from "./ocr-sheet-format";
 import { ensureInboundMonitoringWorkbook } from "./inbound-monitoring-layout";
 import {
@@ -351,6 +352,7 @@ export async function appendRowsToSheet(params: {
       valueInputOption: "USER_ENTERED",
       requestBody: { values: params.rows },
     });
+    invalidateOcrSheetReadCache(params.config.sheetId);
     return { updatedRange: res.data.updatedRange ?? undefined, sheetTab };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

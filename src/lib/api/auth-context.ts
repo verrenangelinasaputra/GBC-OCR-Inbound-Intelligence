@@ -4,6 +4,10 @@ import { requirePermission } from "@/lib/rbac/permissions";
 import type { AppModule } from "@/lib/rbac/modules";
 import { allowedModulesForAudience } from "@/lib/rbac/portal-module-access";
 import { PermissionAction } from "@prisma/client";
+import {
+  mapSheetApiError,
+  SHEET_QUOTA_USER_MESSAGE,
+} from "@/lib/google-sheets/sheet-values";
 
 export async function requireApiSession() {
   const session = await getSession();
@@ -47,8 +51,15 @@ export async function requireSuperAdmin() {
 }
 
 export function jsonError(error: unknown, status = 400) {
-  const message = error instanceof Error ? error.message : "Unknown error";
+  const mapped = mapSheetApiError(error);
+  const message = mapped.message || "Unknown error";
   const code =
-    message === "UNAUTHORIZED" ? 401 : message === "FORBIDDEN" ? 403 : status;
+    message === "UNAUTHORIZED"
+      ? 401
+      : message === "FORBIDDEN"
+        ? 403
+        : message === SHEET_QUOTA_USER_MESSAGE
+          ? 429
+          : status;
   return Response.json({ error: message }, { status: code });
 }

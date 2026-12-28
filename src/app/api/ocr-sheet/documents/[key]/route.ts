@@ -24,10 +24,9 @@ export async function GET(_request: Request, context: { params: Promise<{ key: s
   try {
     await requireOcrSheetView();
     const { key } = await context.params;
-    const doc = await getOcrSheetDocumentDetail(key);
     await markOcrDocumentOpened(key).catch(() => null);
-    const refreshed = await getOcrSheetDocumentDetail(key);
-    return Response.json({ doc: refreshed });
+    const doc = await getOcrSheetDocumentDetail(key);
+    return Response.json({ doc });
   } catch (e) {
     return jsonError(e);
   }

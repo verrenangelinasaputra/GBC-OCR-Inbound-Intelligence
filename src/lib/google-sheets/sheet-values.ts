@@ -54,3 +54,25 @@ export function mapSheetApiError(error: unknown): Error {
   }
   return error instanceof Error ? error : new Error(message);
 }
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Ulangi baca/tulis sheet saat kena kuota per menit; jeda singkat supaya request yang sama tidak langsung gagal. */
+export async function withSheetRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error);
+      if (!sheetQuotaError(message) || i === attempts - 1) {
+        throw mapSheetApiError(error);
+      }
+      await sleep(400 * 2 ** i);
+    }
+  }
+  throw mapSheetApiError(lastError);
+}

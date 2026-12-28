@@ -1,7 +1,10 @@
 import {
   appendRowsToSheet,
 } from "@/lib/providers/google-workspace/client";
-import { readOcrSheetMatrixForDocKey } from "@/lib/services/ocr-sheet-matrix";
+import {
+  invalidateOcrSheetReadCache,
+  readOcrSheetMatrixForDocKey,
+} from "@/lib/services/ocr-sheet-matrix";
 import { recomputeOcrSheetLineStatus } from "@/lib/providers/google-workspace/google-sj-export-rows";
 import {
   mapOcrSheetRow,
@@ -63,9 +66,8 @@ function rowFromLine(line: OcrSheetLine): string[] {
   return ocrSheetRowToValues({ ...line, status });
 }
 
-export async function getOcrSheetDocumentDetail(docKey: string): Promise<OcrSheetDocumentDetail> {
+export function ocrSheetDetailFromRows(docKey: string, rows: string[][]): OcrSheetDocumentDetail {
   const rawKey = decodeOcrSheetDocKey(docKey);
-  const { rows } = await readOcrSheetMatrixForDocKey(docKey);
   const lines: OcrSheetLine[] = [];
 
   for (let i = 0; i < rows.length; i += 1) {
@@ -112,6 +114,11 @@ export async function getOcrSheetDocumentDetail(docKey: string): Promise<OcrShee
   };
 }
 
+export async function getOcrSheetDocumentDetail(docKey: string): Promise<OcrSheetDocumentDetail> {
+  const { rows } = await readOcrSheetMatrixForDocKey(docKey);
+  return ocrSheetDetailFromRows(docKey, rows);
+}
+
 export type OcrSheetHeaderPatch = {
   gudang?: string;
   tanggal?: string;
@@ -156,7 +163,7 @@ export async function saveOcrSheetDocumentEdits(params: {
   const rawKey = decodeOcrSheetDocKey(params.docKey);
   let { config, sheets, sheetTab, sheetGridId, rows } = await readOcrSheetMatrixForDocKey(params.docKey);
 
-  const current = await getOcrSheetDocumentDetail(params.docKey);
+  const current = ocrSheetDetailFromRows(params.docKey, rows);
   const docSheetRows = new Set(current.lines.map((l) => l.sheetRow));
 
   const deleteRows = [...new Set((params.deleteSheetRows ?? []).filter((n) => n > 1))]
@@ -181,10 +188,11 @@ export async function saveOcrSheetDocumentEdits(params: {
         })),
       },
     });
+    invalidateOcrSheetReadCache(config.sheetId);
     ({ config, sheets, sheetTab, sheetGridId, rows } = await readOcrSheetMatrixForDocKey(params.docKey));
   }
 
-  const refreshed = await getOcrSheetDocumentDetail(params.docKey);
+  const refreshed = ocrSheetDetailFromRows(params.docKey, rows);
   const lineByRow = new Map(refreshed.lines.map((l) => [l.sheetRow, { ...l }]));
 
   const applyHeader = (line: OcrSheetLine) => {
@@ -252,6 +260,7 @@ export async function saveOcrSheetDocumentEdits(params: {
         data,
       },
     });
+    invalidateOcrSheetReadCache(config.sheetId);
   }
 
   const head = refreshed.lines[0];
@@ -283,6 +292,7 @@ export async function saveOcrSheetDocumentEdits(params: {
       values.push(rowFromLine(draft));
     }
     await appendRowsToSheet({ config, rows: values });
+    invalidateOcrSheetReadCache(config.sheetId);
   }
 
   if (data.length === 0 && newRowsInput.length === 0 && deleteRows.length === 0) {
