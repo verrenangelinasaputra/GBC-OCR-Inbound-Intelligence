@@ -1,23 +1,41 @@
 import { Readable } from "node:stream";
 import { google } from "googleapis";
 import type { GoogleExportConfig } from "./config";
-import { createDriveOAuthClient, isDriveOAuthConfigured } from "./drive-oauth";
+import {
+  createDriveOAuthClient,
+  driveOAuthWriteRequiredMessage,
+  isDriveOAuthConfigured,
+  mapDriveWriteError,
+} from "./drive-oauth";
 
 function isInvalidGrantError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /invalid_grant/i.test(msg);
 }
 
-async function oauthClientIfRefreshWorks() {
+function isStorageQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes("storage quota") || msg.includes("Service Accounts");
+}
+
+async function oauthClientIfRefreshWorks(): Promise<{
+  client: NonNullable<ReturnType<typeof createDriveOAuthClient>> | null;
+  error: string | null;
+}> {
   const oauth = createDriveOAuthClient();
-  if (!oauth) return null;
+  if (!oauth) return { client: null, error: "oauth_env_missing" };
   try {
     const token = await oauth.getAccessToken();
-    if (!token.token) return null;
-    return oauth;
-  } catch {
-    return null;
+    if (!token.token) return { client: null, error: "no_access_token" };
+    return { client: oauth, error: null };
+  } catch (e) {
+    return { client: null, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+function throwMappedDriveWriteError(err: unknown): never {
+  const raw = err instanceof Error ? err.message : String(err);
+  throw new Error(mapDriveWriteError(raw));
 }
 import {
   nextOcrDataRowNumber,
@@ -100,7 +118,8 @@ export function createGoogleSheetsAuthClient(config: GoogleExportConfig) {
 function preferOAuthDriveUpload(): boolean {
   const mode = process.env.GOOGLE_DRIVE_UPLOAD_AUTH?.trim().toLowerCase();
   if (mode === "service_account") return false;
-  if (mode === "oauth") return isDriveOAuthConfigured();
+  // oauth eksplisit: jangan diam-diam jatuh ke service account (My Drive menolak SA).
+  if (mode === "oauth") return true;
   // Default: pakai OAuth jika env lengkap (hindari quota error service account di Vercel)
   return isDriveOAuthConfigured();
 }
@@ -151,26 +170,29 @@ export async function uploadFileToDrive(params: {
 
   if (preferOAuthDriveUpload()) {
     const oauth = await oauthClientIfRefreshWorks();
-    if (oauth) {
-      try {
-        return await driveUploadWithAuth(oauth, payload);
-      } catch (err) {
-        if (!isInvalidGrantError(err)) throw err;
-      }
+    if (!oauth.client) {
+      throw new Error(driveOAuthWriteRequiredMessage(oauth.error));
     }
-    return driveUploadWithAuth(createGoogleAuthClient(params.config), payload);
+    try {
+      return await driveUploadWithAuth(oauth.client, payload);
+    } catch (err) {
+      throwMappedDriveWriteError(err);
+    }
   }
 
   const jwt = createGoogleAuthClient(params.config);
   try {
     return await driveUploadWithAuth(jwt, payload);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
     const oauth = await oauthClientIfRefreshWorks();
-    if (oauth && (msg.includes("storage quota") || msg.includes("Service Accounts"))) {
-      return driveUploadWithAuth(oauth, payload);
+    if (oauth.client && (isStorageQuotaError(err) || isInvalidGrantError(err))) {
+      try {
+        return await driveUploadWithAuth(oauth.client, payload);
+      } catch (oauthErr) {
+        throwMappedDriveWriteError(oauthErr);
+      }
     }
-    throw err;
+    throwMappedDriveWriteError(err);
   }
 }
 
@@ -357,7 +379,8 @@ export function parseDriveFileId(fileUrl: string): string | null {
 async function createDriveAuthForWrite(config: GoogleExportConfig) {
   if (preferOAuthDriveUpload()) {
     const oauth = await oauthClientIfRefreshWorks();
-    if (oauth) return oauth;
+    if (oauth.client) return oauth.client;
+    throw new Error(driveOAuthWriteRequiredMessage(oauth.error));
   }
   const jwt = createGoogleAuthClient(config);
   try {
@@ -365,7 +388,7 @@ async function createDriveAuthForWrite(config: GoogleExportConfig) {
     return jwt;
   } catch {
     const oauth = await oauthClientIfRefreshWorks();
-    if (oauth) return oauth;
+    if (oauth.client) return oauth.client;
     return jwt;
   }
 }
@@ -535,7 +558,7 @@ export async function uploadSuratJalanToGudangDrive(params: {
 async function createDriveAuthForRead(config: GoogleExportConfig) {
   if (preferOAuthDriveUpload()) {
     const oauth = await oauthClientIfRefreshWorks();
-    if (oauth) return oauth;
+    if (oauth.client) return oauth.client;
   }
   const jwt = createGoogleAuthClient(config);
   try {
@@ -543,7 +566,7 @@ async function createDriveAuthForRead(config: GoogleExportConfig) {
     return jwt;
   } catch {
     const oauth = await oauthClientIfRefreshWorks();
-    if (oauth) return oauth;
+    if (oauth.client) return oauth.client;
     return jwt;
   }
 }

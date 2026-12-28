@@ -1,11 +1,12 @@
 import { jsonError, requireApiPermissionOcrReview } from "@/lib/api/auth-context";
 import { isSheetOnlyMode } from "@/lib/config/app-mode";
 import { hasDatabase } from "@/lib/db";
-import { getGoogleExportConfigOptional } from "@/lib/providers/google-workspace";
 import {
   buildSuratJalanDriveSubfolderName,
+  getGoogleExportConfigOptional,
   uploadSuratJalanToGudangDrive,
 } from "@/lib/providers/google-workspace";
+import { mapDriveWriteError } from "@/lib/providers/google-workspace/drive-oauth";
 import {
   getOcrSheetDocumentDetail,
   saveOcrSheetDocumentEdits,
@@ -104,6 +105,7 @@ export async function POST(request: Request, context: { params: Promise<{ key: s
       supplierMirrorWarning,
     });
   } catch (e) {
-    return jsonError(e);
+    const raw = e instanceof Error ? e.message : String(e);
+    return jsonError(new Error(mapDriveWriteError(raw)));
   }
 }

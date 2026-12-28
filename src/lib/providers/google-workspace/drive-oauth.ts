@@ -88,9 +88,41 @@ export function driveOAuthRefreshHint(rawMessage: string): string | null {
   if (!m.includes("invalid_grant")) return null;
   return (
     "OAuth Drive: refresh token tidak valid (invalid_grant). " +
-    "Spreadsheet tetap terisi; foto tidak masuk Drive. Perbaikan: (1) Pastikan CLIENT_ID/SECRET di Vercel sama dengan saat token dibuat. " +
+    "Spreadsheet tetap terisi; foto/revisi tidak masuk Drive. Perbaikan: (1) Pastikan CLIENT_ID/SECRET di Vercel sama dengan saat token dibuat. " +
     "(2) Akun Google → Keamanan → akses pihak ketiga → hapus app OAuth project ini. " +
     "(3) Di mesin lokal jalankan `npm run drive:oauth-setup` (login akun pemilik folder Drive), salin refresh token baru ke Vercel `GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN` tanpa spasi/kutip rusak. " +
     "(4) Redeploy. Jika OAuth consent masih Testing, token bisa kedaluwarsa ~7 hari — tambahkan test user atau publish app."
   );
+}
+
+export function driveOAuthWriteRequiredMessage(rawMessage?: string | null): string {
+  const raw = String(rawMessage ?? "").trim();
+  const hint = raw ? driveOAuthRefreshHint(raw) : null;
+  if (hint) return hint;
+  if (!raw || raw === "oauth_env_missing") {
+    return (
+      "Unggah Drive membutuhkan OAuth akun pemilik folder (GOOGLE_DRIVE_OAUTH_*). " +
+      "Service account tidak bisa menulis ke My Drive. Isi CLIENT_ID, SECRET, dan REFRESH_TOKEN lalu redeploy."
+    );
+  }
+  return (
+    `OAuth Drive gagal (${raw.slice(0, 180)}). ` +
+    "Unggah foto/revisi memakai kuota akun pemilik folder, bukan service account. Perbaiki token OAuth di Vercel lalu redeploy."
+  );
+}
+
+/** Ubah error unggah Drive yang membingungkan menjadi petunjuk operasional. */
+export function mapDriveWriteError(rawMessage: string): string {
+  const raw = String(rawMessage ?? "").trim() || "Upload Drive gagal";
+  const hint = driveOAuthRefreshHint(raw);
+  if (hint) return hint;
+  const m = raw.toLowerCase();
+  if (m.includes("storage quota") || m.includes("service accounts")) {
+    return (
+      "Unggah Drive gagal karena server memakai service account (tidak punya kuota My Drive). " +
+      "Tombol Tidak sesuai → [REVISI] harus mengunggah gambar revisi lewat OAuth. " +
+      "Cek /api/health: jika driveOAuth invalid_grant, perbarui GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN di Vercel dari token lokal yang masih valid, lalu redeploy."
+    );
+  }
+  return raw;
 }
