@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { OcrSheetDocumentDetail, OcrSheetLine } from "@/lib/services/ocr-sheet-detail";
 import { ReviewStatusBadge } from "@/components/ocr-review/review-status-badge";
 import { WarehouseWaitBadge, WorkflowTimelineCompact } from "@/components/ocr-review/workflow-timeline";
@@ -8,7 +8,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ocrReviewBaseFromPathname } from "@/lib/portal/paths";
-import { Download, Plus, Trash2 } from "lucide-react";
+import { Download, Plus, Trash2, Upload } from "lucide-react";
 import {
   SAMPLE_ITEM_TAG,
   normalizeSampleItemTag,
@@ -58,6 +58,9 @@ export function SheetOcrReviewPanel({
   const [confirmApproveOpen, setConfirmApproveOpen] = useState(false);
   const [pendingDeleteRows, setPendingDeleteRows] = useState<number[]>([]);
   const [exportingPhoto, setExportingPhoto] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoNonce, setPhotoNonce] = useState(0);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const [sampleType, setSampleType] = useState<SampleItemTag>(
     normalizeSampleItemTag(initial.sampleType)
   );
@@ -207,13 +210,13 @@ export function SheetOcrReviewPanel({
     setLines((prev) => prev.filter((l) => l.sheetRow !== sheetRow));
   }
 
-  const imageSrc = `/api/ocr-sheet/documents/${docKey}/image`;
+  const imageSrc = `/api/ocr-sheet/documents/${docKey}/image${photoNonce ? `?t=${photoNonce}` : ""}`;
   const revisionSrc =
     typeof photoView === "number"
       ? `/api/ocr-sheet/documents/${docKey}/revision?index=${photoView}`
       : "";
   const isPdf = (doc.fileName || "").toLowerCase().endsWith(".pdf");
-  const canShowOriginal = (doc.fileUrl || doc.fileName) && !imageError;
+  const canShowOriginal = Boolean(doc.fileUrl && !imageError);
   const canShowRevision = revisionCount > 0 && typeof photoView === "number";
   const canExportPhoto =
     photoView === "original" ? Boolean(canShowOriginal) : Boolean(canShowRevision && !revisionImageError);
@@ -255,6 +258,40 @@ export function SheetOcrReviewPanel({
     }
   }
 
+  async function reuploadOriginalPhoto(file: File) {
+    setUploadingPhoto(true);
+    setError("");
+    setMessage("");
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch(`/api/ocr-sheet/documents/${docKey}/image`, {
+        method: "POST",
+        body,
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(typeof data.error === "string" ? data.error : "Gagal unggah ulang foto.");
+        return;
+      }
+      if (data.doc) syncStateFromDoc(data.doc);
+      setPhotoView("original");
+      setImageError("");
+      setPhotoNonce(Date.now());
+      const warn =
+        typeof data.warning === "string" && data.warning
+          ? ` Peringatan mirror supplier: ${data.warning}`
+          : "";
+      setMessage(`Foto Surat Jalan berhasil diunggah ulang ke Drive.${warn}`);
+    } catch {
+      setError("Gagal unggah ulang foto — cek koneksi.");
+    } finally {
+      setUploadingPhoto(false);
+      if (photoInputRef.current) photoInputRef.current.value = "";
+    }
+  }
+
   const reportImageLoadError = useCallback(async () => {
     try {
       const res = await fetch(imageSrc, { credentials: "include" });
@@ -272,7 +309,7 @@ export function SheetOcrReviewPanel({
       const apiMsg = typeof data.error === "string" ? data.error : "";
       setImageError(
         apiMsg ||
-          "Foto tidak bisa dimuat — cek folder Drive dibagikan ke service account / OAuth, atau isi kolom Link Drive di spreadsheet."
+          "Foto tidak bisa dimuat dari Drive. Pakai tombol Unggah ulang foto untuk menempel foto asli tanpa OCR ulang."
       );
     } catch {
       setImageError(
@@ -322,21 +359,45 @@ export function SheetOcrReviewPanel({
                 {doc.fileName || "—"}
               </p>
             </div>
-            <button
-              type="button"
-              title={
-                photoView === "original"
-                  ? "Unduh foto asli (nama file seperti di Drive)"
-                  : `Unduh Revisi ${typeof photoView === "number" ? photoView + 1 : ""}`
-              }
-              disabled={!canExportPhoto || exportingPhoto}
-              onClick={() => void exportCurrentPhoto()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
-              aria-label="Unduh gambar yang ditampilkan"
-            >
-              <Download className="h-4 w-4" aria-hidden />
-              <span className="hidden sm:inline">{exportingPhoto ? "Mengunduh…" : "Export"}</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void reuploadOriginalPhoto(file);
+                }}
+              />
+              <button
+                type="button"
+                title="Unggah ulang foto asli ke Drive tanpa OCR ulang"
+                disabled={uploadingPhoto || deciding}
+                onClick={() => photoInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Upload className="h-4 w-4" aria-hidden />
+                <span className="hidden sm:inline">
+                  {uploadingPhoto ? "Mengunggah…" : "Unggah ulang foto"}
+                </span>
+              </button>
+              <button
+                type="button"
+                title={
+                  photoView === "original"
+                    ? "Unduh foto asli (nama file seperti di Drive)"
+                    : `Unduh Revisi ${typeof photoView === "number" ? photoView + 1 : ""}`
+                }
+                disabled={!canExportPhoto || exportingPhoto}
+                onClick={() => void exportCurrentPhoto()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label="Unduh gambar yang ditampilkan"
+              >
+                <Download className="h-4 w-4" aria-hidden />
+                <span className="hidden sm:inline">{exportingPhoto ? "Mengunduh…" : "Export"}</span>
+              </button>
+            </div>
           </div>
           <div className="mt-3 flex flex-wrap gap-2 border-b border-slate-100 pb-2">
             <button
@@ -396,22 +457,33 @@ export function SheetOcrReviewPanel({
                     onError={() => void reportImageLoadError()}
                   />
                 )}
-                {doc.fileUrl && (
-                  <a
-                    href={doc.fileUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-2 inline-block text-sm text-blue-600 hover:underline"
-                  >
-                    Buka asli di Drive
-                  </a>
-                )}
+                <a
+                  href={doc.fileUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 inline-block text-sm text-blue-600 hover:underline"
+                >
+                  Buka asli di Drive
+                </a>
               </>
             ) : (
-              <p className="mt-3 text-sm text-amber-800">
-                {imageError ||
-                  "Belum ada nama file di sheet — upload ulang atau isi kolom Nama File."}
-              </p>
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                <p className="text-sm text-amber-800">
+                  {imageError ||
+                    (!doc.fileUrl
+                      ? "Foto asli belum ada di Drive. Unggah ulang foto Surat Jalan tanpa perlu OCR lagi."
+                      : "Belum ada nama file di sheet — upload ulang atau isi kolom Nama File.")}
+                </p>
+                <button
+                  type="button"
+                  disabled={uploadingPhoto || deciding}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  <Upload className="h-4 w-4" aria-hidden />
+                  {uploadingPhoto ? "Mengunggah…" : "Unggah ulang foto"}
+                </button>
+              </div>
             )
           ) : canShowRevision && !revisionImageError ? (
             <>

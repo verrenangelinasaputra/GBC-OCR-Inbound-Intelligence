@@ -72,6 +72,37 @@ export async function setOcrDocumentReviewStatus(params: {
   invalidateOcrSheetReadCache(config.sheetId);
 }
 
+export async function setOcrDocumentDriveFile(params: {
+  docKey: string;
+  fileName: string;
+  fileUrl: string;
+}): Promise<void> {
+  const rawKey = decodeOcrSheetDocKey(params.docKey);
+  const { config, sheets, sheetTab, rows } = await readOcrSheetMatrixForDocKey(params.docKey);
+  const updates: { range: string; values: string[][] }[] = [];
+
+  for (let i = 0; i < rows.length; i += 1) {
+    if (i === 0 && firstRowIsOcrHeader(rows[i])) continue;
+    const row = rows[i] ?? [];
+    if (!sheetRowMatchesDocKey(row, rawKey)) continue;
+    const fields = mapOcrSheetRow(row);
+    fields.fileName = params.fileName;
+    fields.fileUrl = params.fileUrl;
+    updates.push({
+      range: `'${sheetTab.replace(/'/g, "''")}'!A${i + 1}:${OCR_SHEET_RANGE_COL}${i + 1}`,
+      values: [ocrSheetRowToValues(fields)],
+    });
+  }
+
+  if (!updates.length) throw new Error("Dokumen tidak ditemukan di spreadsheet");
+
+  await sheets.spreadsheets.values.batchUpdate({
+    spreadsheetId: config.sheetId,
+    requestBody: { valueInputOption: "RAW", data: updates },
+  });
+  invalidateOcrSheetReadCache(config.sheetId);
+}
+
 /** Buka detail = ditinjau (hanya dari BELUM → SUDAH). */
 export async function markOcrDocumentOpened(docKey: string): Promise<void> {
   const rawKey = decodeOcrSheetDocKey(docKey);
