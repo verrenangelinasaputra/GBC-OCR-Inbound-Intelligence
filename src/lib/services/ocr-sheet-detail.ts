@@ -1,6 +1,7 @@
 import {
   appendRowsToSheet,
 } from "@/lib/providers/google-workspace/client";
+import { ensureSheetGridCapacity, OCR_SHEET_MIN_ROW_COUNT } from "@/lib/google-sheets/sheet-grid";
 import {
   invalidateOcrSheetReadCache,
   readOcrSheetMatrixForDocKey,
@@ -8,6 +9,7 @@ import {
 import { recomputeOcrSheetLineStatus } from "@/lib/providers/google-workspace/google-sj-export-rows";
 import {
   mapOcrSheetRow,
+  OCR_SHEET_COLUMN_COUNT,
   ocrSheetRowRange,
   ocrSheetRowToValues,
   type OcrSheetRowFields,
@@ -189,6 +191,13 @@ export async function saveOcrSheetDocumentEdits(params: {
       },
     });
     invalidateOcrSheetReadCache(config.sheetId);
+    await ensureSheetGridCapacity({
+      sheets,
+      spreadsheetId: config.sheetId,
+      sheetTab,
+      minRows: OCR_SHEET_MIN_ROW_COUNT,
+      minColumns: OCR_SHEET_COLUMN_COUNT,
+    });
     ({ config, sheets, sheetTab, sheetGridId, rows } = await readOcrSheetMatrixForDocKey(params.docKey));
   }
 

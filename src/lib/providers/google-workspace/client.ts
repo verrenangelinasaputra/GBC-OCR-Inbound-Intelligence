@@ -43,12 +43,22 @@ import {
   OCR_SHEET_LEGACY_HEADER,
 } from "./google-sj-export-rows";
 import {
+  OCR_SHEET_COLUMN_COUNT,
   OCR_SHEET_RANGE_COL,
   ocrSheetFullColumnsRange,
   ocrSheetRowRange,
 } from "./ocr-sheet-columns";
 import { isTabSetupCached, markTabSetupCached, tabSetupCacheKey } from "@/lib/google-sheets/tab-setup-cache";
 import { SHEET_QUOTA_USER_MESSAGE, sheetQuotaError } from "@/lib/google-sheets/sheet-values";
+import {
+  ensureNamedTabsMinRows,
+  ensureSheetGridCapacity,
+  OCR_MONITORING_ROW_TABS,
+  OCR_SHEET_MIN_ROW_COUNT,
+  OCR_SHEET_ROW_GROWTH,
+  SHEET_GRID_LIMIT_USER_MESSAGE,
+  sheetGridLimitError,
+} from "@/lib/google-sheets/sheet-grid";
 import { invalidateOcrSheetReadCache } from "@/lib/google-sheets/ocr-sheet-read-cache";
 import { applyOcrSheetFormatting } from "./ocr-sheet-format";
 import { ensureInboundMonitoringWorkbook } from "./inbound-monitoring-layout";
@@ -345,13 +355,34 @@ export async function appendRowsToSheet(params: {
   const endRow = startRow + params.rows.length - 1;
   const range = ocrSheetRowRange(sheetTab, startRow, endRow);
 
-  try {
-    const res = await sheets.spreadsheets.values.update({
+  const minRows = Math.max(endRow, OCR_SHEET_MIN_ROW_COUNT);
+  const writeRows = () =>
+    sheets.spreadsheets.values.update({
       spreadsheetId: params.config.sheetId,
       range,
       valueInputOption: "USER_ENTERED",
       requestBody: { values: params.rows },
     });
+  const ensureCapacity = (rowsNeeded: number) =>
+    Promise.all([
+      ensureSheetGridCapacity({
+        sheets,
+        spreadsheetId: params.config.sheetId,
+        sheetTab,
+        minRows: rowsNeeded,
+        minColumns: OCR_SHEET_COLUMN_COUNT,
+      }),
+      ensureNamedTabsMinRows({
+        sheets,
+        spreadsheetId: params.config.sheetId,
+        tabTitles: OCR_MONITORING_ROW_TABS,
+        minRows: rowsNeeded,
+      }),
+    ]);
+
+  try {
+    await ensureCapacity(minRows);
+    const res = await writeRows();
     invalidateOcrSheetReadCache(params.config.sheetId);
     return { updatedRange: res.data.updatedRange ?? undefined, sheetTab };
   } catch (err) {
@@ -360,6 +391,20 @@ export async function appendRowsToSheet(params: {
       throw new Error(
         `${SHEET_QUOTA_USER_MESSAGE} Upload foto hanya perlu 1–2 tulis ke sheet; hindari upload banyak file sekaligus atau tunggu 1 menit. Jalankan \`npm run sheet:monitoring\` terpisah (bukan saat upload).`
       );
+    }
+    if (sheetGridLimitError(message)) {
+      try {
+        await ensureCapacity(Math.max(minRows, endRow + OCR_SHEET_ROW_GROWTH));
+        const res = await writeRows();
+        invalidateOcrSheetReadCache(params.config.sheetId);
+        return { updatedRange: res.data.updatedRange ?? undefined, sheetTab };
+      } catch (retryErr) {
+        const retryMessage = retryErr instanceof Error ? retryErr.message : String(retryErr);
+        if (sheetGridLimitError(retryMessage)) {
+          throw new Error(SHEET_GRID_LIMIT_USER_MESSAGE);
+        }
+        throw retryErr;
+      }
     }
     throw err;
   }

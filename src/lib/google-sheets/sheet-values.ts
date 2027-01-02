@@ -1,4 +1,5 @@
 import type { sheets_v4 } from "googleapis";
+import { SHEET_GRID_LIMIT_USER_MESSAGE, sheetGridLimitError } from "./sheet-grid";
 
 function quoteTab(tab: string): string {
   return `'${tab.replace(/'/g, "''")}'`;
@@ -51,6 +52,9 @@ export function mapSheetApiError(error: unknown): Error {
   const message = error instanceof Error ? error.message : String(error);
   if (sheetQuotaError(message)) {
     return new Error(SHEET_QUOTA_USER_MESSAGE);
+  }
+  if (sheetGridLimitError(message)) {
+    return new Error(SHEET_GRID_LIMIT_USER_MESSAGE);
   }
   return error instanceof Error ? error : new Error(message);
 }
